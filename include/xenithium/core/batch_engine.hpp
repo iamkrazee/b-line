@@ -82,6 +82,7 @@ class StepModel {
   virtual void begin(int slot) = 0;         // a fresh sequence on the slot (position 0)
   // Optional model metadata; does not influence admission, matching or batching.
   virtual void note_prompt(int,int64_t,int64_t) {}  // slot, input length, logical restored length
+  virtual void set_cvec_scale(float) {}             // per-request control-vector scale (< 0 = engine default)
   // n prompt tokens (1..prefill_chunk) on the slot after what it holds; then prefill_pick /
   // prefill_logits read the row of the last of them. next: the prompt token after these n (-1 =
   // they end the prompt); a drafter needs it for the call's last row.

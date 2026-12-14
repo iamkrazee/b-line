@@ -174,6 +174,11 @@ ModelOptions model_options(const serve::Options &o, const model::ModelConfig &cf
   mo.snap_gib = o.prefix_cache ? o.prefix_cache_gib : 0;  // the prefix cache's snapshot store
   mo.mtp_vocab = o.draft_vocab;  // the drafter's lm_head on the draft vocabulary (0 = all)
   mo.rank_file = o.hot_rank;  // read when it exists (the placement), recorded while serving
+  mo.cvec = o.cvec;
+  mo.cvec_mode = o.cvec_mode;
+  mo.cvec_scale = static_cast<float>(o.cvec_scale);
+  mo.cvec_first = o.cvec_first;
+  mo.cvec_last = o.cvec_last;
   mo.moe_cpu.mode = o.moe_cpu;  // the decode MoE's CPU path for cold experts
   mo.moe_cpu.threads = o.moe_cpu_threads;
   mo.moe_cpu.pct = o.moe_cpu_pct;

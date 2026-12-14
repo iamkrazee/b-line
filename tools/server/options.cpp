@@ -430,6 +430,12 @@ std::vector<Flag> flags(serve::Options &o, std::string &kv_pool, bool &host_give
       {"--conf-rows", "0|1", i32(o.conf_rows)},
       // adapters
       {"--lora", "DIR", str(o.lora)},
+      {"--cvec", "FILE", str(o.cvec)},
+      {"--control-vector", "FILE", str(o.cvec)},
+      {"--cvec-mode", "project|add", str(o.cvec_mode)},
+      {"--cvec-scale", "F", f64(o.cvec_scale)},
+      {"--cvec-first", "N", i32(o.cvec_first)},
+      {"--cvec-last", "N", i32(o.cvec_last)},
       // prefix cache
       {"--prefix-cache", "0|1", i32(o.prefix_cache)},
       {"--prefix-cache-gib", "F", f64(o.prefix_cache_gib)},

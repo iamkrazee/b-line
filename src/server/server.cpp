@@ -2032,6 +2032,13 @@ struct Server::Impl final : core::EventSink {
       sp.thinking_budget = thinking_budget_for(cfg.thinking, r, !thinking, default_effort_of(cfg.default_thinking));
     if (fast_on && !(r.get("thinking_token_budget") && r.get("thinking_token_budget")->is_number()))
       sp.thinking_budget = fast_preset_budget(sp.thinking_budget == -2 ? cfg.engine_thinking_budget : sp.thinking_budget, sp.thinking_budget);  // the fast preset: half the thinking budget (an own budget is kept)
+    if (const Value *cs = r.get("cvec_scale"); cs && cs->is_number())
+      sp.cvec_scale = static_cast<float>(cs->num);
+    else if (const Value *uc = r.get("uncensored"); uc && uc->is_bool()) {
+      bool unc = false;
+      if (!read_bool(r, "uncensored", unc, err)) return send_error(err);
+      sp.cvec_scale = unc ? 1.0f : 0.0f;
+    }
     // the prefix cache's mark of a chat request = where its last message header (the generation
     // prompt, "<|im_start|>assistant\n...") starts: the conversation's next turn renders everything before it the same
     // way and differs from there (the reply, rendered back without its reasoning, or other text)

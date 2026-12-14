@@ -65,6 +65,7 @@ class StepModelAdapter final : public core::StepModel {
     check_wide_slots();
   }
   int prefill_chunk() const override { return m_.prefill_chunk(); }
+  void set_cvec_scale(float scale) override { m_.set_cvec_scale(scale); }
   void begin(int slot) override;
   void prefill(int slot, const int32_t *tokens, int n, int32_t next) override;
   int prefill_layers() const override { return m_.config().layers; }

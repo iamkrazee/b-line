@@ -72,6 +72,8 @@ struct SamplingParams {
   // this request's reasoning-token budget: -2 = the engine-wide BatchConfig::thinking_budget, -1 = no budget for it,
   // >= 0 = that many (the server sets it per request from the effort table / the request's own thinking_token_budget).
   int32_t thinking_budget = -2;
+  // per-request control-vector scale: < 0 = engine default (--cvec-scale), >= 0 = override (e.g. 0.0 off, 1.0 on).
+  float cvec_scale = -1.0f;
 
   // Plain greedy decoding: the device's own picks, no logits leave the cards.
   bool greedy() const {

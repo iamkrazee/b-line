@@ -263,6 +263,13 @@ struct ModelOptions {
   // writes its KV over the verified rows; MTP drafting: the verified rows go into DFlash's context, deferred), so
   // either can draft the next step. 0 = one drafter (both set: refused).
   int mtp_from = 0;
+  // ---- control vector (residual steering) ----
+  std::string cvec;
+  std::string cvec_mode = "project";
+  float cvec_scale = 1.0f;
+  int cvec_first = 1;
+  int cvec_last = 39;
+
   // Prefill: rows per prefill chunk (a multiple of 4; sizes the chunk buffers, allocated
   // before the placement: ~65 KB per row per card).
   int prefill_chunk = 512;
@@ -947,6 +954,7 @@ class Model {
   void mtp_noise_upload();  // Mtp::noise_host -> each card's noise table (before a pass that picks)
  public:
   int mtp_draft_vocab() const;  // the draft vocabulary's size (0 = the whole vocabulary)
+  void set_cvec_scale(float scale);
  private:
   std::vector<kernels::DenseWeights> mtp_head_w_;
   // seg_key = the step's seg_rows code (rows.hpp: rows per segment, or seg_het for unequal segments) x 16 + replay (a
@@ -1178,6 +1186,12 @@ class Model {
   int lend_n_ = 0, lend_keep_pages_ = 0, lend_refill_run_ = 0;
   uint64_t lend_ev_seen_ = 0;  // evictions already logged
   LendStats lend_st_;
+  // Control vector steering
+  float cvec_scale_ = 1.0f;
+  float cvec_cur_scale_ = -999.f;
+  int cvec_mode_ = 0;
+  std::vector<uint8_t> cvec_mask_;
+  bool cvec_active(int l) const { return l >= 0 && l < static_cast<int>(cvec_mask_.size()) && cvec_mask_[static_cast<size_t>(l)] != 0; }
   // The live expert exchange (model.cpp, exchange_*). A round's exchanges go through three step boundaries: 1 the cold
   // blobs to spares (copy queue), 2 the cold experts' entries to the spares + the hot blobs to the host slots the cold
   // ones left (copy queue; a lent slot gets the hot blob too, on the compute queue), 3 the hot experts' entries to their

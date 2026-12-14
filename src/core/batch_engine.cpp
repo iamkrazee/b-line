@@ -689,6 +689,7 @@ void BatchEngine::spec_step(const std::vector<size_t> &dec_in, std::vector<std::
     m_.fetch_after_verify(T);
   }
   const auto t_v0 = timers ? clock::now() : t_step;
+  if (!dec.empty()) m_.set_cvec_scale(active_[dec[0]]->params.cvec_scale);
   m_.verify(segs);
   const auto t_v1 = timers ? clock::now() : t_step;
   std::vector<int32_t> dev(static_cast<size_t>(rows));
@@ -3088,6 +3089,7 @@ void BatchEngine::loop() {
         } else if (rows_lp) {
           const size_t base = r.prefilled;
           const int k = r.params.prompt_logprobs;
+          m_.set_cvec_scale(r.params.cvec_scale);
           m_.prefill_rows(r.slot, r.prompt.data() + r.prefilled, n, next, [&](int row0, int rows, const float *lg) {
             // row j's logits score prompt token base + j + 1 (the last prompt row scores the first output)
             parallel(static_cast<size_t>(rows), [&](size_t j) {
@@ -3097,6 +3099,7 @@ void BatchEngine::loop() {
             });
           });
         } else {
+          m_.set_cvec_scale(r.params.cvec_scale);
           m_.prefill(r.slot, r.prompt.data() + r.prefilled, n, next);
         }
         complete(i, n, depth, rows_lp, fit, t0, dsec(clock::now() - t0).count() * 1e3, 1);

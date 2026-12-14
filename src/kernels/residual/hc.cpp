@@ -318,4 +318,57 @@ void hc_mix_ref(const HcShape &s, int rows, uint16_t *res, const uint16_t *block
     }
 }
 
+sycl::event cvec_apply(sycl::queue &q, hc_bf16 *res, int lo, int hi, int width, int hidden,
+                       const float *dir, const float *scale_ptr, int mode) {
+  const int nrows = hi - lo;
+  const int streams = width / hidden;
+  if (nrows <= 0 || streams <= 0 || !dir || !scale_ptr) return sycl::event{};
+  constexpr int kThreads = 256;
+  const int n_groups = nrows * streams;
+  return q.submit([&](sycl::handler &h) {
+    sycl::local_accessor<float, 1> part(kThreads / 32, h);
+    h.parallel_for(
+        sycl::nd_range<1>(static_cast<size_t>(n_groups) * kThreads, kThreads),
+        [=](sycl::nd_item<1> it) [[sycl::reqd_sub_group_size(32)]] {
+          const float scale = *scale_ptr;
+          if (scale == 0.f) return;
+          const int g = static_cast<int>(it.get_group_linear_id());
+          const int lid = static_cast<int>(it.get_local_linear_id());
+          const int r = lo + g / streams;
+          const int s = g % streams;
+          hc_bf16 *row = res + static_cast<size_t>(r) * width + static_cast<size_t>(s) * hidden;
+          float x[16];
+          float dot = 0.f;
+          for (int k = 0; k < 16; ++k) {
+            const int d = lid + k * kThreads;
+            if (d < hidden) {
+              const float xv = static_cast<float>(row[d]);
+              x[k] = xv;
+              if (mode == 0) dot = sycl::fma(xv, dir[d], dot);
+            }
+          }
+          if (mode == 0) {
+            auto sg = it.get_sub_group();
+            for (int o = 16; o > 0; o >>= 1) dot += sycl::permute_group_by_xor(sg, dot, o);
+            if ((lid & 31) == 0) part[lid >> 5] = dot;
+            sycl::group_barrier(it.get_group());
+            if (lid < 32) {
+              float p = lid < (kThreads / 32) ? part[lid] : 0.f;
+              for (int o = 16; o > 0; o >>= 1) p += sycl::permute_group_by_xor(sg, p, o);
+              if (lid == 0) part[0] = p;
+            }
+            sycl::group_barrier(it.get_group());
+            dot = part[0] * scale;
+          }
+          for (int k = 0; k < 16; ++k) {
+            const int d = lid + k * kThreads;
+            if (d < hidden) {
+              const float xv = mode == 0 ? sycl::fma(-dot, dir[d], x[k]) : (x[k] + scale * dir[d]);
+              row[d] = hc_bf16(xv);
+            }
+          }
+        });
+  });
+}
+
 }  // namespace xenithium:kernels

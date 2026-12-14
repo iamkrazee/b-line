@@ -339,6 +339,78 @@ Model::Model(const l0::Loader &loader, Fabric &fab, const std::string &dir, cons
     K.seg = static_cast<int32_t *>(dev(sizeof(seg_words_)));
     K.rope = static_cast<bf16 *>(dev(rope_h.size() * 2));
     q.memcpy(K.rope, rope_h.data(), rope_h.size() * 2);
+    if (!opt.cvec.empty()) {
+      static std::vector<float> cvec_host;
+      if (c == 0) {
+        std::FILE *fp = std::fopen(opt.cvec.c_str(), "rb");
+        if (!fp) throw std::runtime_error("qwen38 cvec: cannot open " + opt.cvec);
+        auto rd = [&](void *p, size_t n) {
+          if (std::fread(p, 1, n, fp) != n) { std::fclose(fp); throw std::runtime_error("qwen38 cvec: truncated gguf " + opt.cvec); }
+        };
+        auto r_u32 = [&]() { uint32_t v; rd(&v, 4); return v; };
+        auto r_u64 = [&]() { uint64_t v; rd(&v, 8); return v; };
+        auto r_str = [&]() { uint64_t n = r_u64(); std::string s(n, '\0'); if (n) rd(s.data(), n); return s; };
+        std::function<void(uint32_t)> skip_val = [&](uint32_t t) {
+          static constexpr size_t sz[] = {1, 1, 2, 2, 4, 4, 4, 1, 0, 0, 8, 8, 8};
+          if (t == 8) { (void) r_str(); }
+          else if (t == 9) { uint32_t et = r_u32(); uint64_t cnt = r_u64(); for (uint64_t i = 0; i < cnt; ++i) skip_val(et); }
+          else if (t < 13 && sz[t]) { std::fseek(fp, static_cast<long>(sz[t]), SEEK_CUR); }
+          else { std::fclose(fp); throw std::runtime_error("qwen38 cvec: unsupported gguf kv type"); }
+        };
+        char magic[4];
+        rd(magic, 4);
+        if (std::memcmp(magic, "GGUF", 4) != 0) { std::fclose(fp); throw std::runtime_error("qwen38 cvec: not a GGUF file: " + opt.cvec); }
+        const uint32_t ver = r_u32();
+        if (ver < 2 || ver > 3) { std::fclose(fp); throw std::runtime_error("qwen38 cvec: unsupported GGUF version"); }
+        const uint64_t n_tensors = r_u64(), n_kv = r_u64();
+        for (uint64_t i = 0; i < n_kv; ++i) { (void) r_str(); skip_val(r_u32()); }
+        struct TI { int layer = -1; uint64_t off = 0; };
+        std::vector<TI> tis;
+        for (uint64_t i = 0; i < n_tensors; ++i) {
+          const std::string name = r_str();
+          const uint32_t nd = r_u32();
+          uint64_t n0 = 0;
+          for (uint32_t d = 0; d < nd; ++d) { uint64_t dm = r_u64(); if (d == 0) n0 = dm; }
+          const uint32_t tt = r_u32();
+          const uint64_t off = r_u64();
+          if (name.rfind("direction.", 0) == 0 && nd == 1 && static_cast<int>(n0) == cfg_.hidden && tt == 0) {
+            const int lay = std::atoi(name.c_str() + 10);
+            if (lay >= 0 && lay < L) tis.push_back({lay, off});
+          }
+        }
+        const long pos = std::ftell(fp);
+        const long data_off = (pos + 31) & ~31L;
+        cvec_host.assign(static_cast<size_t>(L) * H, 0.f);
+        cvec_mask_.assign(static_cast<size_t>(L), 0u);
+        cvec_mode_ = (opt.cvec_mode == "add") ? 1 : 0;
+        cvec_scale_ = opt.cvec_scale;
+        int steered = 0;
+        for (const auto &ti : tis) {
+          if (ti.layer < opt.cvec_first || ti.layer > opt.cvec_last) continue;
+          std::fseek(fp, data_off + static_cast<long>(ti.off), SEEK_SET);
+          float *dst = cvec_host.data() + static_cast<size_t>(ti.layer) * H;
+          rd(dst, static_cast<size_t>(H) * sizeof(float));
+          if (cvec_mode_ == 0) {
+            double ss = 0.0;
+            for (int d = 0; d < H; ++d) ss += static_cast<double>(dst[d]) * dst[d];
+            if (ss > 0.0) {
+              const float inv = static_cast<float>(1.0 / std::sqrt(ss));
+              for (int d = 0; d < H; ++d) dst[d] *= inv;
+            }
+          }
+          cvec_mask_[static_cast<size_t>(ti.layer)] = 1u;
+          ++steered;
+        }
+        std::fclose(fp);
+        std::fprintf(stderr, "server: control vector mode=%s scale=%.3f layers=%d..%d (%d steered) from %s\n",
+                     cvec_mode_ == 0 ? "project" : "add", cvec_scale_, opt.cvec_first, opt.cvec_last, steered, opt.cvec.c_str());
+      }
+      K.cvec_dirs = static_cast<float *>(dev(cvec_host.size() * sizeof(float)));
+      q.memcpy(K.cvec_dirs, cvec_host.data(), cvec_host.size() * sizeof(float));
+      K.cvec_scale_dev = static_cast<float *>(dev(sizeof(float)));
+      q.memcpy(K.cvec_scale_dev, &cvec_scale_, sizeof(float));
+      cvec_cur_scale_ = cvec_scale_;
+    }
     // pair wire (n = hidden)
     if (nc_ > 1) {  // TP1 has no wire
       K.pw.inbox = static_cast<uint32_t *>(fab.alloc_mailbox(c, k::pair_wire_words(H, nc_) * 4));
@@ -2355,6 +2427,17 @@ void Model::dec_owner_init() {
   }
 }
 
+void Model::set_cvec_scale(float scale) {
+  if (cvec_mask_.empty()) return;
+  const float target = scale < 0.f ? cvec_scale_ : scale;
+  if (target == cvec_cur_scale_) return;
+  for (int c = 0; c < nc_; ++c) {
+    if (cards_[static_cast<size_t>(c)]->cvec_scale_dev)
+      fab_.compute(c).memcpy(cards_[static_cast<size_t>(c)]->cvec_scale_dev, &target, sizeof(float)).wait();
+  }
+  cvec_cur_scale_ = target;
+}
+
 k::HcEvents Model::dec_mixer(int c, int rows, const DecMixer &m) {
   auto &q = fab_.compute(c);
   if (!dec_by_owner(rows))
@@ -2463,6 +2546,16 @@ void Model::submit_step(int rows, int seg_key, int bound) {
         e.up = w;
         mark(c, StepProfile::ple, e.up, e.conv);
         dec_stamp(c, StepProfile::ple);
+      }
+      if (cvec_active(l) && K.cvec_dirs && K.cvec_scale_dev) {
+        if (blk) {
+          const auto e = dec_ple_combine(c, rows, blk);
+          mark(c, StepProfile::hc, e, e);
+          dec_stamp(c, StepProfile::hc);
+          blk = nullptr;
+        }
+        k::cvec_apply(q, st.residual(), 0, rows, hs_.shape.width(), cfg_.hidden,
+                      K.cvec_dirs + static_cast<size_t>(l) * cfg_.hidden, K.cvec_scale_dev, cvec_mode_);
       }
       const auto he = dec_mixer(c, rows, {blk, &hs_.attn[c][l], K.xa, &K.own.xa, pair_parity_});
       mark(c, StepProfile::hc, he.norm, he.up);

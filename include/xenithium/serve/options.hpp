@@ -170,6 +170,11 @@ struct Options {
 
   // ---- adapters ----
   std::string lora;  // a PEFT LoRA adapter directory (adapter_model.safetensors + adapter_config.json); qwen35 / llama only
+  std::string cvec;  // a GGUF control vector file (direction.<L> tensors); qwen38
+  std::string cvec_mode = "project";  // project | add
+  double cvec_scale = 1.0;
+  int cvec_first = 1;
+  int cvec_last = 39;
 
   // ---- prefix cache ----
   int prefix_cache = 1;

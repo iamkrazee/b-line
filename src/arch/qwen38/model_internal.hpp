@@ -41,6 +41,8 @@ struct Model::Card {
   bf16 *xa = nullptr, *ya = nullptr, *xm = nullptr, *ym = nullptr;  // [4][hidden]: mixer outputs, block outputs
   int32_t *seg = nullptr;                                           // the step's segment records [kMaxSegs][kSegRec]
   bf16 *rope = nullptr;                                             // [capacity][64]
+  float *cvec_dirs = nullptr;                                       // [layers][hidden] control vector directions
+  float *cvec_scale_dev = nullptr;                                  // [1] device-side scale for graph-safe per-request toggle
   kernels::PairWire pw;                                             // GDN / QSA two-card sums
   kernels::MoeScratch msc;                                          // msc.route: [layer] records
   kernels::MoeWire mw;

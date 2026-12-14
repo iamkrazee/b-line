@@ -734,8 +734,16 @@ void Model::pf_lane_mixers(int layer, PfMixer which) {
     for (int c = 0; c < nc_; ++c) {
       Card &K = *cards_[static_cast<size_t>(c)];
       const RowRange own = lane_own_rows(c, nc_, ln.r0, ln.m);
-      const k::HcState &st = R.cs[static_cast<size_t>(c)];
+      k::HcState st = R.cs[static_cast<size_t>(c)];
       const bf16 *block = has_block ? (attention ? K.pf.ym : K.pf.ya) : nullptr;
+      if (attention && cvec_active(layer) && K.cvec_dirs && K.cvec_scale_dev) {
+        if (block) {
+          k::hc_combine_at(fab_.compute(c), hs_.shape, k::RowRange{own.lo, own.hi}, st, block);
+          block = nullptr;
+        }
+        k::cvec_apply(fab_.compute(c), st.residual(), own.lo, own.hi, W, H,
+                      K.cvec_dirs + static_cast<size_t>(layer) * H, K.cvec_scale_dev, cvec_mode_);
+      }
       written[c] = k::hc_mixer_rows_part(fab_.compute(c), hs_.shape, own.lo, own.hi, st, block, weights_of(c), K.pf.hc, attention ? K.pf.xa : K.pf.xm,
                                          sum_taken ? &block_sum[c] : nullptr)
                        .up;
@@ -781,6 +789,8 @@ void Model::pf_lane_mixers(int layer, PfMixer which) {
       sets.push_back(pf_shared([](Card &K) { return K.pf.xa; }, row_bytes));
     pf_lane_share(j, sets, std::span<const sycl::event>(written, static_cast<size_t>(nc_)));
   }
+  if (attention && has_block && cvec_active(layer) && cards_[0]->cvec_dirs)
+    for (int c = 0; c < nc_; ++c) R.cs[static_cast<size_t>(c)].cur ^= 1;
   for (int c = 0; c < nc_; ++c) k::hc_mixer_rows_flip(R.cs[static_cast<size_t>(c)], weights_of(c));
 }
 

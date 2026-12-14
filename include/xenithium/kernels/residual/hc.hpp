@@ -126,6 +126,9 @@ HcEvents hc_mixer_at(sycl::queue &q, const HcShape &s, RowRange own, HcState &st
 sycl::event hc_combine(sycl::queue &q, const HcShape &s, int rows, HcState &st, const hc_bf16 *block);
 // The same on rows `own` only (hc_mixer_at's use): the other rows of res[cur ^ 1] are left as they are.
 sycl::event hc_combine_at(sycl::queue &q, const HcShape &s, RowRange own, HcState &st, const hc_bf16 *block);
+// Control-vector steering on residual rows [lo, hi): mode 0 = project, mode 1 = add.
+sycl::event cvec_apply(sycl::queue &q, hc_bf16 *res, int lo, int hi, int width, int hidden,
+                       const float *dir, const float *scale_ptr, int mode);
 
 // ---- many rows (prefill) ---------------------------------------------------------------
 // The same mixer over m rows of a chunk (any m): combine + norm (the fast ESIMD launch), the down
